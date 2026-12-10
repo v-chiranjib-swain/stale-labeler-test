@@ -1,0 +1,26 @@
+name: Issue 1378 isolated SHA tracking test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: v-chiranjib-swain/stale@6554dc91212b539722a88fd533bfe07bbe8e5e50
+        with:
+          only-labels: issue-1378-live-test
+          stale-pr-label: issue-1378-live-stale
+          days-before-issue-stale: -1
+          days-before-issue-close: -1
+          days-before-pr-stale: 0
+          days-before-pr-close: -1
+          stale-pr-message: ''
+          remove-pr-stale-when-updated: true
+          operations-per-run: 500
