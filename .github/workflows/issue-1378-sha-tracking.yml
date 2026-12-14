@@ -13,7 +13,13 @@ jobs:
   stale:
     runs-on: ubuntu-latest
     steps:
+      - name: Simulate cache endpoint failure
+        shell: bash
+        run: |
+          printf '%s\n' "process.env.ACTIONS_CACHE_SERVICE_V2 = 'true';" "process.env.ACTIONS_RESULTS_URL = 'http://[';" > "$RUNNER_TEMP/simulate-cache-failure.cjs"
       - uses: v-chiranjib-swain/stale@6554dc91212b539722a88fd533bfe07bbe8e5e50
+        env:
+          NODE_OPTIONS: --require ${{ runner.temp }}/simulate-cache-failure.cjs
         with:
           only-labels: issue-1378-live-test
           stale-pr-label: issue-1378-live-stale
