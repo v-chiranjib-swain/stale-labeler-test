@@ -23,4 +23,4 @@ jobs:
           days-before-pr-close: -1
           stale-pr-message: ''
           remove-pr-stale-when-updated: true
-          operations-per-run: 500
+          operations-per-run: 4
