@@ -13,7 +13,53 @@ jobs:
   stale:
     runs-on: ubuntu-latest
     steps:
+      - name: Delay initial PR head read
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/pr-read-proxy.cjs" <<'EOF'
+          const http = require('node:http');
+          const https = require('node:https');
+          http.createServer((request, response) => {
+            if (request.url === '/health') { response.end('ready'); return; }
+            const isHeadRead = request.method === 'GET' && request.url.split('?')[0] === '/repos/v-chiranjib-swain/stale-labeler-test/pulls/85';
+            const forward = () => {
+              const headers = {...request.headers, host: 'api.github.com'};
+              const upstream = https.request({hostname: 'api.github.com', path: request.url, method: request.method, headers}, result => {
+                response.writeHead(result.statusCode, result.headers);
+                if (isHeadRead) {
+                  const chunks = [];
+                  result.on('data', chunk => chunks.push(chunk));
+                  result.on('end', () => {
+                    const body = Buffer.concat(chunks);
+                    try { console.log('Baseline read head:', JSON.parse(body.toString()).head?.sha, new Date().toISOString()); }
+                    catch (error) { console.error('Could not inspect PR response:', error.message); }
+                    response.end(body);
+                  });
+                } else { result.pipe(response); }
+              });
+              upstream.on('error', () => { response.writeHead(502); response.end('Proxy upstream error'); });
+              request.pipe(upstream);
+            };
+            if (isHeadRead) {
+              console.log('Delaying PR read for 45 seconds', new Date().toISOString());
+              setTimeout(forward, 45000);
+            } else { forward(); }
+          }).listen(18765, '127.0.0.1');
+          EOF
+          node "$RUNNER_TEMP/pr-read-proxy.cjs" > "$RUNNER_TEMP/pr-read-proxy.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/pr-read-proxy.pid"
+          for attempt in 1 2 3 4 5; do
+            if curl --noproxy '*' -fsS http://127.0.0.1:18765/health; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Configure simulated API endpoint
+        shell: bash
+        run: |
+          printf '%s\n' "process.env.GITHUB_API_URL = 'http://127.0.0.1:18765';" > "$RUNNER_TEMP/pr-read-env.cjs"
       - uses: v-chiranjib-swain/stale@6554dc91212b539722a88fd533bfe07bbe8e5e50
+        env:
+          NODE_OPTIONS: --require ${{ runner.temp }}/pr-read-env.cjs
         with:
           only-labels: issue-1378-live-test
           stale-pr-label: issue-1378-live-stale
@@ -24,3 +70,12 @@ jobs:
           stale-pr-message: ''
           remove-pr-stale-when-updated: true
           operations-per-run: 500
+
+      - name: Stop simulated API endpoint
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/pr-read-proxy.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/pr-read-proxy.pid")"
+            cat "$RUNNER_TEMP/pr-read-proxy.log"
+          fi
