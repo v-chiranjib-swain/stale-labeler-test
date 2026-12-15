@@ -13,14 +13,58 @@ jobs:
   stale:
     runs-on: ubuntu-latest
     steps:
+      - name: Simulate PR read failure
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/pr-read-proxy.cjs" <<'EOF'
+          const http = require('node:http');
+          const https = require('node:https');
+          http.createServer((request, response) => {
+            if (request.url === '/health') { response.end('ready'); return; }
+            if (request.method === 'GET' && request.url.split('?')[0] === '/repos/v-chiranjib-swain/stale-labeler-test/pulls/85') {
+              console.log('Simulated PR read failure');
+              response.writeHead(403, {'content-type': 'application/json'});
+              response.end(JSON.stringify({message: 'Simulated PR read failure'}));
+              return;
+            }
+            const headers = {...request.headers, host: 'api.github.com'};
+            const upstream = https.request({hostname: 'api.github.com', path: request.url, method: request.method, headers}, result => {
+              response.writeHead(result.statusCode, result.headers);
+              result.pipe(response);
+            });
+            upstream.on('error', () => { response.writeHead(502); response.end('Proxy upstream error'); });
+            request.pipe(upstream);
+          }).listen(18765, '127.0.0.1');
+          EOF
+          node "$RUNNER_TEMP/pr-read-proxy.cjs" > "$RUNNER_TEMP/pr-read-proxy.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/pr-read-proxy.pid"
+          for attempt in 1 2 3 4 5; do
+            if curl --noproxy '*' -fsS http://127.0.0.1:18765/health; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Configure simulated API endpoint
+        shell: bash
+        run: |
+          printf '%s\n' "process.env.GITHUB_API_URL = 'http://127.0.0.1:18765';" > "$RUNNER_TEMP/pr-read-env.cjs"
       - uses: v-chiranjib-swain/stale@6554dc91212b539722a88fd533bfe07bbe8e5e50
+        env:
+          NODE_OPTIONS: --require ${{ runner.temp }}/pr-read-env.cjs
         with:
           only-labels: issue-1378-live-test
           stale-pr-label: issue-1378-live-stale
           days-before-issue-stale: -1
           days-before-issue-close: -1
           days-before-pr-stale: 0
-          days-before-pr-close: -1
+          days-before-pr-close: 0
           stale-pr-message: ''
           remove-pr-stale-when-updated: true
           operations-per-run: 500
+
+      - name: Stop simulated API endpoint
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/pr-read-proxy.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/pr-read-proxy.pid")"
+          fi
